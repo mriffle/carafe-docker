@@ -24,6 +24,8 @@ The Carafe version is always a required positional argument; there is no default
 - There is no linter. The syntax check is `bash -n` on each script (`build.sh`, `entrypoint.sh`, `test/*.sh`, `test-data/test-carafe.sh`).
 - Both test scripts rebuild the image by calling `build.sh` (only `run_test_data_in_container.sh` has `--skip-build`) and then run against `mriffle/carafe:<version>`.
 - `--push` and `--latest-tag` publish public tags to Docker Hub and Quay. The test scripts forward these flags to `build.sh`, so they can publish too. Only use them when explicitly asked.
+- Tagging policy (details in `SPECIFICATION.md`): `latest` and `latest-gpu` must always point at the newest published Carafe version, so a release of a new version pushes both variants with `--latest-tag`. Published version tags are never overwritten; a rebuild of an already-published version is pushed as `<version>-N` (`<version>-N-gpu`), tagged by hand since `build.sh` has no revision option.
+- `README.md` is the user-facing summary (tags, run commands, GPU requirements). Keep it in step with `SPECIFICATION.md`.
 - `test-data/` inputs (mzML, parquet, FASTA) are gitignored; only `test-data/test-carafe.sh` is tracked. The mounted-data test cannot run on a fresh clone until those files are supplied.
 - CI (`.github/workflows/ci.yml`) runs `test/test_carafe_image.sh` on every push against the version pinned in `CARAFE_TEST_VERSION`. It covers the CPU variant only; the GPU variant has to be tested by hand on a machine with an NVIDIA GPU.
 - A real-data run uses every CPU core. Do not run builds or other tests alongside one if its wall time matters.
@@ -49,7 +51,7 @@ This repo never installs torch directly. Carafe's installer picks the torch buil
 
 At run time Carafe defaults to `-device gpu`, asks torch whether CUDA is usable, and silently falls back to CPU if not. So the GPU image works on hosts without a GPU, and "it ran" does not mean "it ran on the GPU": look for `GPU is enabled!` versus `GPU is not available! Use CPU instead.` in Carafe's output. GPU and CPU results differ in the last digits; they are not bit-identical.
 
-The image is meant to run on other people's machines and clusters. GPU support has only been exercised on one GPU here, and Carafe's pin of torch 2.5.1 cannot use the newest GPU architectures (see "Running on a GPU" in `SPECIFICATION.md`). Do not describe GPU support more broadly than that without testing it.
+The image is meant to run on other people's machines and clusters. GPU support has only been exercised on one GPU here (Docker and Apptainer, both on WSL2, where Apptainer's `--nv` needs the WSL driver libraries bound in as well), and Carafe's pin of torch 2.5.1 cannot use the newest GPU architectures (see "Running on a GPU" in `SPECIFICATION.md`). Do not describe GPU support more broadly than that without testing it.
 
 ### The constraint that shapes the Dockerfile
 

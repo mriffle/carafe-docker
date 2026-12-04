@@ -70,6 +70,8 @@ If the project changes, this file must be updated in the same change whenever th
 
 Any developer or LLM agent working in this repository should treat keeping this specification current as a required acceptance criterion for project changes.
 
+`README.md` is the short, user-facing counterpart of this file. Update it in the same change whenever published tags, the way the images are run, GPU host requirements, or the build and test commands change.
+
 ## Repository Contents
 
 The repository is intentionally small. The current tracked files are:
@@ -82,7 +84,7 @@ The repository is intentionally small. The current tracked files are:
 - `test/run_test_data_in_container.sh`: helper that mounts `test-data/` into the built container and runs `test-data/test-carafe.sh`
 - `test-data/`: working directory for a mounted-data Carafe run on real DIA data. Only `test-carafe.sh` is tracked. It expects three untracked input files next to it: `test_data.mzML` (one DIA run), `carafe_input.parquet` (the DIA-NN report for that run), and `test_data.fasta` (the protein database). The mzML is passed to Carafe as a single file, so its name does not have to match the run name inside the report
 - `.github/workflows/ci.yml`: GitHub Actions workflow that runs `test/test_carafe_image.sh` (image build, structural smoke test, end-to-end run) on push
-- `README.md`: minimal placeholder readme
+- `README.md`: user-facing overview: what the two images are, how to pull and run them (including on a GPU), and a build/test quickstart
 - `LICENSE`: Apache 2.0 license text
 - `.gitignore`: ignores `test-data/*` except `test-data/test-carafe.sh` so binary test inputs are not tracked; includes a note that Carafe release archives are downloaded during build
 - `SPECIFICATION.md`: this file — project specification and onboarding document
@@ -210,7 +212,7 @@ java -Djava.awt.headless=true -jar /opt/carafe/carafe-<version>/carafe-<version>
 The GPU image needs the host to provide, in addition to the image itself:
 
 - an NVIDIA GPU supported by PyTorch 2.5.1's CUDA 12.1 build. That build supports compute capabilities `sm_50` through `sm_90`, which covers roughly the GTX 900 series through the RTX 40 series and their data-center counterparts. **Newer architectures, such as the RTX 50 series, are not supported by this PyTorch version**; on such a card Carafe cannot use the GPU. This is fixed by Carafe's pin of `torch==2.5.1`, not by this repository.
-- an NVIDIA driver new enough for CUDA 12.1. NVIDIA documents 525.60.13 as the minimum Linux driver for CUDA 12.x. The CUDA libraries themselves are inside the image; the host does not need a CUDA toolkit.
+- an NVIDIA driver new enough for CUDA 12.1. NVIDIA's CUDA release notes list 530.30.02 as the Linux driver corresponding to CUDA 12.1 (531.14 on Windows, which is the threshold Carafe's installer uses), and 525 as the minimum driver branch for CUDA 12.x compatibility. Recommend 530.30.02 or newer. The CUDA libraries themselves are inside the image; the host does not need a CUDA toolkit.
 - a container runtime that exposes the GPU: the NVIDIA Container Toolkit for Docker (`docker run --gpus all ...`), or `--nv` for Apptainer.
 
 Example:
@@ -222,7 +224,14 @@ docker run --rm --gpus all -v "$PWD:/work" -w /work mriffle/carafe:<version>-gpu
 
 Carafe prints `GPU is enabled!` when it will use a GPU and `GPU is not available! Use CPU instead.` when it will not. Because the fallback is silent in every other respect, check for one of these lines when it matters which device was used. A GPU that is present but unusable (driver too old, unsupported architecture, runtime not configured) results in the CPU fallback, not an error.
 
-GPU execution has been verified on one machine only (an RTX 4090 under Docker on WSL2). Other GPUs, drivers, and runtimes such as Apptainer are expected to work under the requirements above but have not been tested.
+GPU execution has been verified on one machine only (an RTX 4090 on WSL2), with the published `2.2.0-gpu` image, under two runtimes:
+
+- Docker with `--gpus all`
+- Apptainer 1.4.5. On WSL2, `--nv` alone exposed `nvidia-smi` and `/dev/dxg` but not a usable driver, so PyTorch reported no GPU and Carafe fell back to CPU. Adding `--bind /usr/lib/wsl:/usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib` made the GPU usable, and the result was byte-identical to the Docker GPU run. This is a property of WSL2, where the driver libraries live in `/usr/lib/wsl/lib`, not of the image
+
+Other GPUs and drivers, and Apptainer's `--nv` on a native Linux host, are expected to work under the requirements above but have not been tested.
+
+The published `2.2.0` CPU image has also been run under Apptainer from `docker://mriffle/carafe:2.2.0`. Note that Apptainer sets `HOME` to the user's own home directory rather than the image's `/tmp`; the image does not depend on `HOME`, because Java's `user.home` is fixed by `JAVA_TOOL_OPTIONS` and the models are found under `/data/peptdeep`.
 
 What to expect from a GPU, from that one machine and one dataset (a single human Lumos DIA run, fine-tuning both models and predicting a library for a 20,661-protein FASTA; 12 CPU cores versus the RTX 4090):
 
@@ -273,7 +282,7 @@ If `--latest-tag` is supplied, the script also adds:
 - `mriffle/carafe:latest`
 - `quay.io/protio/carafe:latest`
 
-`latest` is intentionally opt-in so an older release build does not accidentally become the latest tag.
+`--latest-tag` is a separate option, rather than automatic, only so that rebuilding an older Carafe release cannot move `latest` backwards. See "Tagging policy" below for when to use it.
 
 With `--gpu`, every tag gets a `-gpu` suffix and the image is built with `TORCH_VARIANT=cu121`. `./build.sh 2.2.0 --gpu --latest-tag` produces:
 
@@ -281,6 +290,22 @@ With `--gpu`, every tag gets a `-gpu` suffix and the image is built with `TORCH_
 - `quay.io/protio/carafe:2.2.0-gpu` and `quay.io/protio/carafe:latest-gpu`
 
 One invocation of `build.sh` builds one variant. Publishing both variants of a release takes two invocations.
+
+### Tagging policy
+
+These rules describe what is published, on both registries:
+
+- **`latest` always points at the CPU image of the newest Carafe version published from this repository, and `latest-gpu` at its GPU image.** Whenever a new Carafe version is published, both must be moved to it in the same release. `latest` is never left on an older version.
+- A version tag is published for every image: `<version>` for the CPU image and `<version>-gpu` for the GPU image.
+- **Published version tags are never overwritten**, because a rebuild does not reproduce the earlier image (see External Dependencies). If an image for an already-published Carafe version has to be rebuilt, it gets a revision suffix: `<version>-1`, `<version>-2`, and so on, with `-gpu` after the revision for the GPU image (`<version>-1-gpu`). `build.sh` does not produce revision suffixes; build as usual, then apply and push the suffixed tags with `docker tag` and `docker push`.
+- If the rebuilt image belongs to the newest Carafe version, `latest` (or `latest-gpu`) moves to the rebuild. A rebuild of an older Carafe version never moves `latest`.
+
+Publishing a new Carafe version therefore looks like this, after both images have passed their tests:
+
+```bash
+./build.sh <version> --push --latest-tag
+./build.sh <version> --gpu --push --latest-tag
+```
 
 ## Build Workflow
 
@@ -516,8 +541,7 @@ From a clean checkout, the expected onboarding flow is:
 3. Run `./build.sh <version>` or a manual `docker build --build-arg CARAFE_VERSION=<version>`
 4. Run `./test/test_carafe_image.sh <version>` for the structural smoke test and the end-to-end run
 5. Optionally run `./test/run_test_data_in_container.sh <version>` to execute the mounted sample-data command
-6. Optionally add `--latest-tag` if this build should also publish the `latest` tag
-7. Optionally push the tags to the configured registries
+6. To publish, push both variants with `--push`, adding `--latest-tag` when this is the newest Carafe version (see "Tagging policy")
 
 ## External Dependencies
 
@@ -586,7 +610,6 @@ A new developer or agent should understand these assumptions before making chang
 
 These are current project realities, not theoretical concerns:
 
-- `README.md` does not document the build process
 - CI currently validates a fixed Carafe version, `2.2.0`, which will need to be updated over time as releases change
 - The Dockerfile uses mutable upstreams:
   - `ubuntu:24.04`
@@ -610,6 +633,8 @@ When updating this repository, check these areas together:
 - Ensure the upstream Carafe release follows the expected GitHub URL convention
 - Update the build logic only if the release naming convention changes
 - Update the CI test version if CI should validate a newer release
+- Update the version numbers, image sizes, and examples in `README.md`
+- Publish both variants and move `latest` and `latest-gpu` to them (see "Tagging policy")
 - Confirm the end-to-end test's log checks still match the messages the new release prints
 - Update this specification
 
@@ -660,7 +685,6 @@ After making changes, validate at least the following:
 
 These are the most useful improvements for maintainability:
 
-- Replace the placeholder `README.md` with a concise quickstart that links to this specification
 - Add a lightweight automated test of the fine-tuning path if a small enough DIA dataset becomes available
 - Evaluate removing PyTorch's C++ headers and test binaries and the bundled `tests/` directories from the virtual environment (roughly 250 MB) once the fine-tuning path can be tested
 - Give `build.sh` a way to produce revision-suffixed tags for rebuilds of an already-published Carafe version
@@ -676,7 +700,7 @@ If you need to work on this repo without reading the source files first, use thi
 4. Run `./build.sh <version>`
 5. Run `./test/test_carafe_image.sh <version>` to verify the built image and run Carafe end to end on `test/tiny.fasta`
 6. Run `./test/run_test_data_in_container.sh <version>` if you need to exercise the mounted sample-data workflow
-7. Use `--latest-tag` only when that version should also become `latest`
+7. When publishing the newest Carafe version, always pass `--latest-tag` so that `latest` and `latest-gpu` follow it; never pass it when rebuilding an older version
 8. If the build or test helpers fail, first check Docker permissions, network access, upstream release availability, and whether the expected `test-data/` files are present
 9. Treat `Dockerfile`, `build.sh`, `entrypoint.sh`, `test/test_carafe_image.sh`, `test/run_test_data_in_container.sh`, and `.github/workflows/ci.yml` as the key operational codepaths in the repo
 10. Never assume a Carafe run was correct just because it exited 0 and wrote a library; see "Why the pretrained models are baked in"
