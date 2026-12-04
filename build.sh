@@ -11,25 +11,50 @@ push=false
 tag_latest=false
 build_log=""
 
+# PyTorch build installed into the image, and the suffix appended to image tags.
+# The default is the slim CPU-only image; --gpu selects the CUDA build.
+torch_variant="cpu"
+tag_suffix=""
+gpu_torch_variant="cu121"
+gpu_tag_suffix="-gpu"
+
+# Fully qualified image tags to build and optionally push; filled by collect_tags.
+image_tags=()
+
 print_usage() {
     cat <<'EOF'
-Usage: ./build.sh <carafe-version> [--push] [--latest-tag] [--build-log <path>]
+Usage: ./build.sh <carafe-version> [--gpu] [--push] [--latest-tag] [--build-log <path>]
 
 Arguments:
-  <carafe-version>  Carafe release version, for example: 2.0.0
+  <carafe-version>  Carafe release version, for example: 2.2.0
 
 Options:
+  --gpu             Build the GPU variant (CUDA PyTorch, several GB larger) instead of
+                    the default CPU-only image. Tags get a "-gpu" suffix: <version>-gpu
   --push            Push images after building
   --latest-tag      Also tag and optionally push the images as :latest
+                    (:latest-gpu with --gpu)
   --build-log       Write docker build output to the specified log file
   -h, --help        Show this help message
 
 Examples:
-  ./build.sh 2.0.0
-  ./build.sh 2.0.0 --push
-  ./build.sh 2.0.0 --push --latest-tag
-  ./build.sh 2.0.0 --build-log /tmp/carafe-build.log
+  ./build.sh 2.2.0
+  ./build.sh 2.2.0 --push
+  ./build.sh 2.2.0 --push --latest-tag
+  ./build.sh 2.2.0 --build-log /tmp/carafe-build.log
+  ./build.sh 2.2.0 --gpu
 EOF
+}
+
+collect_tags() {
+    local name
+    image_tags=()
+    for name in "${image_names[@]}"; do
+        image_tags+=("${name}:${carafe_version}${tag_suffix}")
+        if [[ "${tag_latest}" == true ]]; then
+            image_tags+=("${name}:latest${tag_suffix}")
+        fi
+    done
 }
 
 build_images() {
@@ -38,19 +63,18 @@ build_images() {
         build
         --build-arg
         "CARAFE_VERSION=${carafe_version}"
+        --build-arg
+        "TORCH_VARIANT=${torch_variant}"
     )
 
-    local name
-    for name in "${image_names[@]}"; do
-        build_command+=(-t "${name}:${carafe_version}")
-        if [[ "${tag_latest}" == true ]]; then
-            build_command+=(-t "${name}:latest")
-        fi
+    local tag
+    for tag in "${image_tags[@]}"; do
+        build_command+=(-t "${tag}")
     done
 
     build_command+=(.)
 
-    echo "Building images for Carafe ${carafe_version}..."
+    echo "Building images for Carafe ${carafe_version} (PyTorch build: ${torch_variant})..."
     printf 'Executing: DOCKER_BUILDKIT=1'
     printf ' %q' "${build_command[@]}"
     printf '\n'
@@ -65,22 +89,21 @@ build_images() {
 }
 
 push_images() {
-    local name
+    local tag
 
     echo "Pushing images..."
-    for name in "${image_names[@]}"; do
-        echo "Pushing ${name}:${carafe_version}"
-        docker push "${name}:${carafe_version}"
-
-        if [[ "${tag_latest}" == true ]]; then
-            echo "Pushing ${name}:latest"
-            docker push "${name}:latest"
-        fi
+    for tag in "${image_tags[@]}"; do
+        echo "Pushing ${tag}"
+        docker push "${tag}"
     done
 }
 
 while [[ "$#" -gt 0 ]]; do
     case "$1" in
+        --gpu)
+            torch_variant="${gpu_torch_variant}"
+            tag_suffix="${gpu_tag_suffix}"
+            ;;
         --push)
             push=true
             ;;
@@ -123,6 +146,7 @@ if [[ -z "${carafe_version}" ]]; then
     exit 1
 fi
 
+collect_tags
 build_images
 
 if [[ "${push}" == true ]]; then

@@ -4,7 +4,7 @@ on:
   push:
 
 env:
-  CARAFE_TEST_VERSION: "2.0.0"
+  CARAFE_TEST_VERSION: "2.2.0"
 
 jobs:
   build-and-smoke-test:

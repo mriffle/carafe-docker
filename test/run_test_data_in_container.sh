@@ -6,16 +6,19 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 carafe_version=""
 image_tag=""
 skip_build=false
+gpu_variant=false
 build_args=()
 
 print_usage() {
     cat <<'EOF'
-Usage: ./test/run_test_data_in_container.sh <carafe-version> [--skip-build] [--push] [--latest-tag] [--build-log <path>]
+Usage: ./test/run_test_data_in_container.sh <carafe-version> [--gpu] [--skip-build] [--push] [--latest-tag] [--build-log <path>]
 
 Builds the Carafe image unless --skip-build is provided, then runs
 `test-data/test-carafe.sh` inside the container with `test-data/` mounted at `/test-data`.
 
 Options:
+  --gpu             Use the GPU variant of the image (<version>-gpu), expose the host's
+                    NVIDIA GPUs to the container, and tell Carafe to use them
   --skip-build      Use an existing local image tag instead of rebuilding it
   --push            Forwarded to ./build.sh
   --latest-tag      Forwarded to ./build.sh
@@ -28,6 +31,10 @@ while [[ "$#" -gt 0 ]]; do
     case "$1" in
         --skip-build)
             skip_build=true
+            ;;
+        --gpu)
+            gpu_variant=true
+            build_args+=("$1")
             ;;
         --push|--latest-tag)
             build_args+=("$1")
@@ -75,11 +82,21 @@ if [[ "${skip_build}" != true ]]; then
     )
 fi
 
-image_tag="mriffle/carafe:${carafe_version}"
+run_args=()
+if [[ "${gpu_variant}" == true ]]; then
+    image_tag="mriffle/carafe:${carafe_version}-gpu"
+    carafe_device="gpu"
+    run_args+=(--gpus all)
+else
+    image_tag="mriffle/carafe:${carafe_version}"
+    carafe_device="cpu"
+fi
 
 docker run --rm \
+    "${run_args[@]}" \
     --user "$(id -u):$(id -g)" \
     -e CARAFE_VERSION="${carafe_version}" \
+    -e CARAFE_DEVICE="${carafe_device}" \
     -v "${repo_root}/test-data:/test-data" \
     -w /test-data \
     "${image_tag}" \
